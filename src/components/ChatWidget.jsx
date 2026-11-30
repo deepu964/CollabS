@@ -82,16 +82,27 @@ export default function ChatWidget({
   const recordingTimerRef = useRef(null);
   const audioStreamRef = useRef(null);
 
-  // Unlock browser audio context on first user click or keypress
+  // Keep live refs for callbacks
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+
+  const activeRoomIdRef = useRef(activeRoomId);
+  activeRoomIdRef.current = activeRoomId;
+
+  // Unlock browser audio context on first user interaction
   useEffect(() => {
     const unlockAudio = () => {
       getAudioContext();
     };
     window.addEventListener('click', unlockAudio, { once: true });
     window.addEventListener('keydown', unlockAudio, { once: true });
+    window.addEventListener('pointerdown', unlockAudio, { once: true });
+    window.addEventListener('touchstart', unlockAudio, { once: true });
     return () => {
       window.removeEventListener('click', unlockAudio);
       window.removeEventListener('keydown', unlockAudio);
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('touchstart', unlockAudio);
     };
   }, []);
 
@@ -245,16 +256,18 @@ export default function ChatWidget({
   // Subscribe to real-time chat updates & targeted notifications
   useEffect(() => {
     const handleIncoming = (incomingMsg) => {
-      setMessages(chatService.getRoomMessages(activeRoomId));
+      setMessages(chatService.getRoomMessages(activeRoomIdRef.current));
 
       if (incomingMsg) {
         const isFromMe =
           incomingMsg.sender?.id === currentUser.id ||
-          incomingMsg.sender?.name === currentUser.name;
+          incomingMsg.sender?.name === currentUser.name ||
+          (currentUser.email && incomingMsg.sender?.email === currentUser.email);
 
         if (!isFromMe) {
           const myRole = (currentUser.role || '').toLowerCase();
           const myName = (currentUser.name || '').toLowerCase();
+          const myEmail = (currentUser.email || '').toLowerCase();
           const rawText = (incomingMsg.text || '').toLowerCase();
 
           // 1. Structured mentions check (Case-insensitive)
@@ -267,6 +280,7 @@ export default function ChatWidget({
               mName === myRole ||
               mName === 'all' ||
               (myName && mName === myName) ||
+              (myEmail && mName === myEmail) ||
               (myRole.includes('lead') && (mId === 'lead' || mName.includes('lead') || mId === 'admin' || mName.includes('admin'))) ||
               (myRole.includes('admin') && (mId === 'admin' || mName.includes('admin'))) ||
               (myRole === 'backend' && (mId === 'backend' || mName.includes('backend')))
@@ -283,14 +297,21 @@ export default function ChatWidget({
           const isDirectRoomMatch =
             (myRole.includes('lead') && incomingMsg.roomId === 'lead-line');
 
-          if (isMentionedInArray || isMentionedInText || isDirectRoomMatch) {
+          const isMention = Boolean(isMentionedInArray || isMentionedInText || isDirectRoomMatch);
+          const isCurrentlyViewingRoom = Boolean(isOpenRef.current && activeRoomIdRef.current === incomingMsg.roomId);
+
+          // Alert with chime and toast on ANY message from teammates when chat is closed or in another room, or if mentioned
+          if (!isCurrentlyViewingRoom || isMention) {
             playNotificationChime();
-            setActiveMentionToast(incomingMsg);
+            setActiveMentionToast({
+              ...incomingMsg,
+              isMention
+            });
             setUnreadCount((prev) => prev + 1);
 
             const isAll = /(?:^|\s)@all\b/i.test(rawText) || incomingMsg.mentions?.some(m => (m.id || '').toLowerCase() === 'all' || (m.name || '').toLowerCase() === 'all');
-            const alertTag = isAll ? '@all' : `@${currentUser.name || myRole}`;
-            startTitleBlink(`🔴 (1) New Doubt for ${alertTag} | CollabS`);
+            const alertTag = isAll ? '@all' : isMention ? `@${currentUser.name || myRole}` : `#${incomingMsg.roomId || 'general'}`;
+            startTitleBlink(`💬 (1) ${incomingMsg.sender?.name || 'New message'} in ${alertTag} | CollabS`);
           }
         }
       }
@@ -299,7 +320,7 @@ export default function ChatWidget({
     handleIncoming();
     const unsubscribe = chatService.subscribe(handleIncoming);
     return () => unsubscribe();
-  }, [activeRoomId, currentUser]);
+  }, [currentUser]);
 
   // Handle open chat & reset notifications
   const handleOpenChat = (targetRoomId = null) => {
@@ -696,10 +717,16 @@ export default function ChatWidget({
             <div className="mention-toast-header">
               <span className="toast-sender-name">{activeMentionToast.sender?.name || 'Teammate'}</span>
               <span className="toast-badge-role">
-                tagged {activeMentionToast.mentions?.some(m => m.id === 'all') ? '@all' : `@${currentUser.name}`}
+                {activeMentionToast.mentions?.some(m => (m.id || '').toLowerCase() === 'all' || (m.name || '').toLowerCase() === 'all')
+                  ? 'tagged @all'
+                  : activeMentionToast.isMention
+                    ? 'mentioned you'
+                    : `in #${activeMentionToast.roomId || 'general'}`}
               </span>
             </div>
-            <p className="toast-message-snippet">{activeMentionToast.text || 'Referenced a document / screen'}</p>
+            <p className="toast-message-snippet">
+              {activeMentionToast.isVoiceNote ? '🎤 Voice Note' : (activeMentionToast.text || 'Sent an attachment')}
+            </p>
           </div>
           <div className="mention-toast-actions">
             <button
@@ -785,6 +812,26 @@ export default function ChatWidget({
             </div>
 
             <div className="header-actions-group">
+              {/* Test Chime & Toast Button */}
+              <button
+                type="button"
+                className="chat-test-sound-btn"
+                onClick={() => {
+                  playNotificationChime();
+                  setActiveMentionToast({
+                    id: 'test-toast-' + Date.now(),
+                    sender: { name: 'CollabS Sound Test' },
+                    roomId: activeRoomId,
+                    text: 'Notification sound and toast alert are working!',
+                    isMention: true
+                  });
+                }}
+                title="Test notification sound & toast"
+                aria-label="Test notification chime"
+              >
+                <Bell size={14} />
+              </button>
+
               {/* Clear Chat Button */}
               <button
                 type="button"

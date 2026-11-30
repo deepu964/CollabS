@@ -397,6 +397,7 @@ class ChatService {
         const merged = [...local];
         let hasNew = false;
 
+        let latestNewMsg = null;
         data.messages.forEach((msg) => {
           const isDuplicate = localIds.has(msg.id) || merged.some((m) =>
             m.id === msg.id || (
@@ -410,6 +411,7 @@ class ChatService {
             merged.push(msg);
             localIds.add(msg.id);
             hasNew = true;
+            latestNewMsg = msg;
           }
         });
 
@@ -418,7 +420,7 @@ class ChatService {
           try {
             localStorage.setItem(this.getStorageKeyMessages(), JSON.stringify(merged.slice(-400)));
           } catch {}
-          this.notifyListeners();
+          this.notifyListeners(latestNewMsg);
         }
       }
     } catch (err) {
